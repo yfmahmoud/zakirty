@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ذاكرتي</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#232b36;--fg:#e6edf3;--dim:#8b949e;--acc:#2ea043;--acc2:#1f6feb}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+body{padding:12px 12px 90px}
+header{position:sticky;top:0;z-index:5;background:#0d1117;padding:8px 0 10px}
+h1{font-size:19px;margin:0 0 8px;font-weight:700}
+.bar{height:8px;background:var(--line);border-radius:8px;overflow:hidden}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));width:0}
+.usage{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-top:6px}
+#drop{border:2px dashed var(--line);border-radius:16px;padding:22px 12px;text-align:center;margin:14px 0}
+button{font:inherit;border:0;border-radius:12px;padding:12px 16px;background:var(--acc);color:#fff;font-weight:700}
+button.sec{background:var(--line);color:var(--fg)}
+button:disabled{opacity:.5}
+#pick{font-size:16px;padding:16px 26px;border-radius:14px}
+.q{margin:10px 0}
+.q .top{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;margin-top:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.thumb{aspect-ratio:1;background:#0b0f14 center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-size:30px;color:#39424e}
+.meta{padding:7px 8px;font-size:11px;color:var(--dim);word-break:break-word}
+.meta b{display:block;color:var(--fg);font-size:12px;font-weight:600;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;gap:6px;padding:0 8px 8px}
+.acts button{flex:1;padding:8px 4px;font-size:12px;border-radius:9px}
+.acts .del{background:#2d1517;color:#ff7b72}
+#gate{position:fixed;inset:0;background:var(--bg);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px}
+#gate input{font-size:26px;letter-spacing:8px;text-align:center;width:220px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+.err{color:#ff7b72;font-size:13px;min-height:18px;text-align:center}
+.toast{position:fixed;bottom:16px;right:50%;transform:translateX(50%);background:#1f6feb;color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;transition:.2s}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div id="gate">
+  <div style="font-size:34px">🔒</div>
+  <div style="font-weight:700">ذاكرتي</div>
+  <div style="color:var(--dim);font-size:13px">اكتب الكود السري</div>
+  <input id="code" inputmode="numeric" maxlength="6" placeholder="••••••">
+  <button id="unlock">دخول</button>
+  <div class="err" id="gerr"></div>
+</div>
+<header>
+  <h1>ذاكرتي</h1>
+  <div class="bar"><i id="ub"></i></div>
+  <div class="usage"><span id="ut">…</span><span id="um"></span></div>
+</header>
+<div id="drop">
+  <button id="pick">ارفع صور أو فيديو</button>
+  <input id="inp" type="file" accept="image/*,video/*" multiple hidden>
+  <div style="color:var(--dim);font-size:12px;margin-top:10px">حتى 5 جيجا للملف</div>
+</div>
+<div id="queue"></div>
+<div class="grid" id="grid"></div>
+<div class="toast" id="toast"></div>
+<script>
+var API='https://upload.am/api/v1', UNLOCK='https://zakirty.vercel.app/api/unlock';
+var $=function(s){return document.querySelector(s)};
+var fmt=function(b){return b<1024?b+' B':b<1048576?(b/1024).toFixed(0)+' KB':b<1073741824?(b/1048576).toFixed(1)+' MB':(b/1073741824).toFixed(2)+' GB'};
+var MAXF=5368709120, SINGLE=8*1048576, PART=32*1048576, toastT;
+function tok(){return localStorage.getItem('zk_tok')||''}
+function toast(m){var t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove('on')},2600)}
+function api(path,opt){opt=opt||{};opt.headers=Object.assign({'authorization':'Bearer '+tok(),'content-type':'application/json'},opt.headers||{});return fetch(API+path,opt)}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var db;
+function idb(){return new Promise(function(res,rej){if(db)return res(db);var q=indexedDB.open('zk',1);q.onupgradeneeded=function(){q.result.createObjectStore('t')};q.onsuccess=function(){db=q.result;res(db)};q.onerror=function(){rej(q.error)}})}
+function thumbGet(id){return idb().then(function(d){return new Promise(function(r){var t=d.transaction('t').objectStore('t').get(id);t.onsuccess=function(){r(t.result||null)};t.onerror=function(){r(null)}})}).catch(function(){return null})}
+function thumbSet(id,v){return idb().then(function(d){d.transaction('t','readwrite').objectStore('t').put(v,id)}).catch(function(){})}
+function imgThumb(file){return new Promise(function(res){var url=URL.createObjectURL(file),im=new Image();im.onload=function(){var m=320,s=Math.min(1,m/Math.max(im.width,im.height));var c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);try{res(c.toDataURL('image/jpeg',.72))}catch(e){res(null)}};im.onerror=function(){URL.revokeObjectURL(url);res(null)};im.src=url})}
+function vidThumb(file){return new Promise(function(res){var url=URL.createObjectURL(file),v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='metadata';var done=function(x){URL.revokeObjectURL(url);res(x)};v.onloadeddata=function(){try{v.currentTime=Math.min(1,(v.duration||2)/3)}catch(e){}};v.onseeked=function(){try{var m=320,s=Math.min(1,m/Math.max(v.videoWidth,v.videoHeight));var c=document.createElement('canvas');c.width=Math.round(v.videoWidth*s)||320;c.height=Math.round(v.videoHeight*s)||180;c.getContext('2d').drawImage(v,0,0,c.width,c.height);done(c.toDataURL('image/jpeg',.7))}catch(e){done(null)}};v.onerror=function(){done(null)};setTimeout(function(){done(null)},8000);v.src=url})}
+function load(){
+  return Promise.all([api('/files?limit=100'),api('/me')]).then(function(rs){return Promise.all(rs.map(function(r){return r.json()}))}).then(function(a){
+    var list=a[0], me=a[1];
+    var st=(me.entitlements&&me.entitlements.limits||[]).filter(function(x){return x.key==='storage'})[0]||{used:0,max:0};
+    $('#ub').style.width=Math.min(100,(st.used/st.max)*100).toFixed(1)+'%';
+    $('#ut').textContent=fmt(st.used)+' مستخدم';
+    $('#um').textContent='من '+fmt(st.max);
+    var g=$('#grid');g.innerHTML='';var chain=Promise.resolve();
+    (list.data||[]).forEach(function(f){
+      var el=document.createElement('div');el.className='card';
+      var vid=/^(mp4|mov|mkv|webm|avi|3gp)$/i.test(f.extension||'');
+      el.innerHTML='<div class="thumb">'+(vid?'🎬':'🖼️')+'</div><div class="meta"><b>'+esc(f.name)+'</b>'+fmt(f.size_bytes)+'</div>'+
+        '<div class="acts"><button class="sec" data-dl="'+f.uuid+'">تحميل</button><button class="sec" data-sh="'+f.uuid+'">مشاركة</button><button class="del" data-rm="'+f.uuid+'">حذف</button></div>';
+      g.appendChild(el);
+      chain=chain.then(function(){return thumbGet(f.uuid)}).then(function(th){if(th){var t=el.querySelector('.thumb');t.style.backgroundImage='url('+th+')';t.textContent=''}});
+    });
+  }).catch(function(e){toast('مشكلة في التحميل')});
+}
+$('#grid').addEventListener('click',function(e){
+  var b=e.target.closest('button');if(!b)return;
+  if(b.dataset.dl){b.disabled=true;b.textContent='…';
+    api('/files/'+b.dataset.dl+'/download',{method:'POST'}).then(function(r){return r.json()}).then(function(d){
+      if(d.status==='waiting'){toast('استنى '+(d.wait_seconds||10)+' ثانية…');return new Promise(function(x){setTimeout(x,((d.wait_seconds||10)+1)*1000)}).then(function(){return api('/files/'+b.dataset.dl+'/download',{method:'POST'}).then(function(r){return r.json()})})}
+      return d}).then(function(d){if(d&&d.download_url){location.href=d.download_url}else toast('مش قادر أحمّل دلوقتي');b.disabled=false;b.textContent='تحميل'})}
+  if(b.dataset.sh){var u='https://upload.am/d/'+b.dataset.sh;
+    try{var ta=document.createElement('textarea');ta.value=u;document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);toast('اتنسخ لينك المشاركة')}catch(e){prompt('لينك المشاركة',u)}}
+  if(b.dataset.rm){if(!confirm('تحذف الملف؟'))return;b.disabled=true;
+    api('/files/'+b.dataset.rm,{method:'DELETE'}).then(function(r){
+      if(r.status<300){return load().then(function(){toast('اتحذف')})}b.disabled=false;toast('فشل الحذف')})}
+});
+var q=$('#queue');
+function row(name){var d=document.createElement('div');d.className='q';d.innerHTML='<div class="top"><span>'+esc(name)+'</span><span class="p">0%</span></div><div class="bar"><i></i></div><div class="top"><span class="sp"></span><span class="et"></span></div>';q.appendChild(d);return d}
+function xhrPut(url,blob,onp){return new Promise(function(res,rej){var x=new XMLHttpRequest();x.open('PUT',url,true);x.upload.onprogress=function(e){onp(e.loaded,e.total)};x.onload=function(){x.status<300?res(x):rej(new Error('put '+x.status))};x.onerror=function(){rej(new Error('net'))};x.send(blob)})}
+function jpost(path,body){return api(path,{method:'POST',body:JSON.stringify(body)}).then(function(r){return r.json()})}
+function upOne(file){
+  if(file.size>MAXF){toast('الملف أكبر من 5 جيجا: '+file.name);return Promise.resolve()}
+  var r=row(file.name),bar=r.querySelector('.bar>i'),pct=r.querySelector('.p'),sp=r.querySelector('.sp'),et=r.querySelector('.et'),t0=Date.now();
+  function prog(loaded,total){var pc=Math.min(100,(loaded/total)*100);bar.style.width=pc+'%';pct.textContent=pc.toFixed(0)+'%';var s=(Date.now()-t0)/1000,bps=s>0.4?loaded/s:0;sp.textContent=bps?fmt(bps)+'/ث':'';var left=bps?Math.max(0,(total-loaded)/bps):0;et.textContent=left?('باقي '+Math.ceil(left)+'ث'):''}
+  var meta;
+  var p=file.size<=SINGLE
+    ? jpost('/upload/token',{file_name:file.name,file_size:file.size}).then(function(t){if(!t.upload_url)throw new Error(t.error||'token');return xhrPut(t.upload_url,file,prog).then(function(){meta=t})})
+    : jpost('/upload/multipart/create',{file_name:file.name,file_size:file.size}).then(function(c){
+        if(!c.upload_id)throw new Error(c.error||'create');
+        var parts=[],n=1,off=0;
+        function step(){if(off>=file.size)return Promise.resolve();
+          var num=n++,chunk=file.slice(off,Math.min(off+PART,file.size));
+          return jpost('/upload/multipart/sign-part',{node_id:c.node_id,object_key:c.object_key,upload_id:c.upload_id,part_number:num,size:chunk.size}).then(function(s){
+            if(!s.url)throw new Error('sign');
+            return xhrPut(s.url,chunk,function(l){prog(off+l,file.size)}).then(function(x){
+              var etag=x.getResponseHeader('ETag')||x.getResponseHeader('etag');
+              parts.push({PartNumber:num,ETag:etag});off+=chunk.size;return step()})})}
+        return step().then(function(){return jpost('/upload/multipart/complete',{node_id:c.node_id,object_key:c.object_key,upload_id:c.upload_id,parts:parts})}).then(function(fin){
+          if(fin.error)throw new Error(fin.error);meta={object_key:c.object_key,public_uuid:c.public_uuid||c.object_key,node_id:c.node_id}})});
+  return p.then(function(){return jpost('/upload/confirm',{object_key:meta.object_key,public_uuid:meta.public_uuid,node_id:meta.node_id,original_name:file.name,size_bytes:file.size})})
+  .then(function(cf){var id=(cf.data&&cf.data.uuid)||meta.public_uuid;
+    var tp=/^image\//.test(file.type)?imgThumb(file):(/^video\//.test(file.type)?vidThumb(file):Promise.resolve(null));
+    return tp.then(function(th){if(th&&id)return thumbSet(id,th)}).then(function(){r.remove();toast('خلص: '+file.name);return load()})})
+  .catch(function(e){pct.textContent='فشل';et.textContent=String(e.message||'').slice(0,40);setTimeout(function(){r.remove()},4000)});
+}
+function upFiles(list){var i=0;function next(){if(i>=list.length)return Promise.resolve();return upOne(list[i++]).then(next)}return next()}
+$('#pick').onclick=function(){$('#inp').click()};
+$('#inp').onchange=function(e){upFiles(Array.prototype.slice.call(e.target.files));e.target.value=''};
+$('#unlock').onclick=function(){
+  var code=$('#code').value.trim();$('#gerr').textContent='';
+  fetch(UNLOCK,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:code})})
+   .then(function(r){return r.json()}).then(function(d){
+     if(d&&d.token){localStorage.setItem('zk_tok',d.token);$('#gate').style.display='none';load()}
+     else $('#gerr').textContent=(d&&d.error==='too_many')?'حاول بعد شوية':'الكود غلط';
+   }).catch(function(){$('#gerr').textContent='مشكلة في الاتصال'});
+};
+$('#code').addEventListener('keydown',function(e){if(e.key==='Enter')$('#unlock').click()});
+if(tok()){$('#gate').style.display='none';load()}
+</script>
+</body>
+</html>
